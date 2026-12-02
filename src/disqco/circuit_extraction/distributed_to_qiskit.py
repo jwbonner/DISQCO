@@ -375,6 +375,23 @@ class DistributedCircuitToQiskit:
         # The comm qubit at p_dst holds the state.
         comm_dst = self._node_comm_qubit(p_dst, bfs_edges, edges_to_comms)
 
+        # Multi-hop transfer: the comm qubits at intermediate partitions are part of the cat state too.
+        # Apply the ending process to each one (Z correction on comm_dst) and release it, or the state
+        # stays entangled with them.
+        for p0, p1 in bfs_edges:
+            if p1 == p_dst:
+                continue
+            _, comm_relay = edges_to_comms[(p0, p1)]
+            cbit = self.creg_manager.allocate_cbit()
+            label_relay = f"FanIn[q{q_log}:p{p1}→p{p_dst}]"
+            ending = _make_ending_process_instruction(label_relay, self.compress_corrections)
+            self.qc.append(ending, [comm_dst, comm_relay], [cbit])
+            if self.compress_corrections:
+                with self.qc.if_test(qexpr.lift(cbit)):
+                    self.qc.z(comm_dst)
+            self.creg_manager.release_cbit(cbit)
+            self.comm_manager.release_comm_qubit(p1, comm_relay)
+
         # Apply ending process: target=comm_dst, source=root_phys (data at src).
         cbit = self.creg_manager.allocate_cbit()
         label_fi = f"FanIn[q{q_log}:p{p_src}→p{p_dst}]"
