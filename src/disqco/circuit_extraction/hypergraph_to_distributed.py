@@ -261,6 +261,11 @@ class HypergraphToDistributed:
             fan_in_root = FanIn(root_idx, p_root, final_p_root, final_t)
             _schedule(deferred, final_t, t, dc, fan_in_root)
 
+        # Partitions the root passes through with no receiver there also hold a copy
+        # from the fan-out; fan those in at the group's end too, or they stay entangled.
+        for p_visited in sorted(p_root_set - p_rec_set - {p_root, final_p_root}):
+            _schedule(deferred, final_t, t, dc, FanIn(root_idx, p_visited, final_p_root, final_t))
+
     # ------------------------------------------------------------------
     # Network tree helpers
     # ------------------------------------------------------------------

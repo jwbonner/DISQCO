@@ -41,6 +41,9 @@ if TYPE_CHECKING:
     from disqco import QuantumNetwork
 
 
+# Two-qubit gates diagonal on both qubits: on a group root they act the same on any linked copy
+DIAGONAL_TWO_QUBIT_GATES = frozenset({"cp", "cz"})
+
 
 def _make_epr_gate() -> object:
     """EPR pair generator: H on qubit 0, CX(0→1).  Kept as a named primitive."""
@@ -315,10 +318,24 @@ class DistributedCircuitToQiskit:
                         self.qc.x(linked_q)
             self._apply_single_qubit(name, params, phys)
         elif len(event.qubits) == 2:
-            (q0, _), (q1, _) = event.qubits
-            p0 = self.qubit_manager.log_to_phys_idx[q0]
-            p1 = self.qubit_manager.log_to_phys_idx[q1]
+            (q0, part0), (q1, part1) = event.qubits
+            p0 = self._phys_in_partition(q0, part0, name)
+            p1 = self._phys_in_partition(q1, part1, name)
             self._apply_two_qubit(name, params, p0, p1)
+
+    def _phys_in_partition(self, q: int, partition: int, gate_name: str) -> Qubit:
+        """Physical qubit to use for logical qubit q in a gate on `partition`.
+
+        A group root that moves during its group stays on a comm qubit in its first partition until the group
+        ends, with linked copies elsewhere. Its copy in `partition` is used for gates diagonal on it (cp, cz),
+        which act the same on any copy; for any other gate, or a qubit with no copy there, its own qubit is used.
+        """
+        group = self.group_state.get(q)
+        if group is not None and gate_name in DIAGONAL_TWO_QUBIT_GATES:
+            copy_q = group['linked_qubits'].get(partition)
+            if copy_q is not None:
+                return copy_q
+        return self.qubit_manager.log_to_phys_idx[q]
 
     def _apply_single_qubit(self, name: str, params: list, q: Qubit) -> None:
         if name in ('u', 'u3'):
@@ -556,7 +573,8 @@ class DistributedCircuitToQiskit:
         else:
             root_phys = self.qubit_manager.log_to_phys_idx[root_q]
 
-        tgt_phys = self.qubit_manager.log_to_phys_idx[tgt_q]
+        # The target can itself be the root of another group that is moving, with its copy here
+        tgt_phys = self._phys_in_partition(tgt_q, p_tgt, event.gate_name)
         self._apply_two_qubit(event.gate_name, event.params, root_phys, tgt_phys)
 
     # ------------------------------------------------------------------
